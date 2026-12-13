@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NICAT TV — Canlı Kanal & M3U8 Studiya</title>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+  <style>
+    :root {
+      --bg: #080a0f;
+      --card: #121622;
+      --accent: #e50914;
+      --accent-soft: rgba(229, 9, 20, 0.16);
+      --text: #f3f5f8;
+      --muted: #9aa2b1;
+      --border: rgba(255, 255, 255, 0.08);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: var(--bg); color: var(--text); min-height: 100vh; padding: 14px; display: flex; justify-content: center; }
+    .app { width: 100%; max-width: 980px; display: flex; flex-direction: column; gap: 14px; }
+
+    .topbar {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+      background: var(--card); border: 1px solid var(--border); padding: 12px 16px; border-radius: 12px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+    .live-pill {
+      background: var(--accent); color: #fff; font-size: 11px; font-weight: 800;
+      padding: 4px 9px; border-radius: 999px; display: inline-flex; align-items: center; gap: 6px;
+    }
+    .live-pill.offline { background: #374151; color: #d1d5db; }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: #fff; animation: pulse 1.2s infinite; }
+    .live-pill.offline .dot { animation: none; background: #9ca3af; }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.25; } }
+
+    .stats { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; }
+    .badge { background: rgba(255,255,255,0.06); border: 1px solid var(--border); padding: 5px 10px; border-radius: 8px; }
+    .btn {
+      background: rgba(255,255,255,0.08); color: var(--text); border: 1px solid var(--border);
+      padding: 7px 12px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    .btn:hover { background: rgba(255,255,255,0.14); }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn-primary:hover { opacity: 0.92; }
+
+    .tv-stage {
+      position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000;
+      border-radius: 14px; overflow: hidden; border: 1px solid var(--border);
+      box-shadow: 0 14px 36px rgba(0,0,0,0.65);
+    }
+    video { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
+
+    .empty-screen {
+      position: absolute; inset: 0; display: none; flex-direction: column;
+      align-items: center; justify-content: center; gap: 8px; text-align: center;
+      padding: 20px; background: radial-gradient(circle at center, #171b29 0%, #06070b 100%);
+      z-index: 3;
+    }
+    .empty-screen.show { display: flex; }
+    .empty-code {
+      font-size: 15px; font-weight: 800; letter-spacing: 1px; color: #ff8a90;
+      background: rgba(229, 9, 20, 0.14); border: 1px solid rgba(229, 9, 20, 0.35);
+      padding: 6px 14px; border-radius: 999px;
+    }
+    .empty-sub { font-size: 13px; color: var(--muted); max-width: 440px; }
+
+    .overlay-tl { position: absolute; top: 12px; left: 12px; display: flex; gap: 8px; align-items: center; z-index: 5; pointer-events: none; }
+    .overlay-tr { position: absolute; top: 12px; right: 12px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; z-index: 5; pointer-events: none; }
+    .tv-logo-text { font-weight: 800; font-size: 15px; letter-spacing: 1px; text-shadow: 0 2px 8px rgba(0,0,0,0.9); background: rgba(0,0,0,0.45); padding: 4px 10px; border-radius: 6px; }
+    .tv-logo-img { max-height: 36px; max-width: 130px; object-fit: contain; display: none; filter: drop-shadow(0 2px 6px rgba(0,0,0,0.85)); }
+    .tv-clock { background: rgba(0,0,0,0.65); padding: 3px 9px; border-radius: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
+
+    .overlay-bottom {
+      position: absolute; bottom: 0; left: 0; right: 0; padding: 14px 16px;
+      background: linear-gradient(transparent, rgba(0,0,0,0.88));
+      display: flex; justify-content: space-between; align-items: center; gap: 10px; z-index: 5;
+    }
+    .now-title { font-size: 14px; font-weight: 600; }
+    .now-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+    .panel {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px;
+      display: none; flex-direction: column; gap: 16px;
+    }
+    .panel.open { display: flex; }
+    .panel-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    label { font-size: 12px; color: var(--muted); }
+    input, select, textarea {
+      background: #0b0d14; color: var(--text); border: 1px solid var(--border);
+      padding: 9px 11px; border-radius: 8px; font-size: 13px; width: 100%;
+    }
+    textarea { min-height: 120px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.45; }
+    .hint { font-size: 11px; color: var(--muted); line-height: 1.45; }
+
+    .box {
+      background: #0b0d14; border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .box-top { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+
+    .playlist-list { display: flex; flex-direction: column; gap: 8px; }
+    .pl-item {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+      background: #0b0d14; border: 1px solid var(--border); padding: 10px 12px; border-radius: 10px;
+    }
+    .pl-item.active { border-color: var(--accent); background: var(--accent-soft); }
+    .pl-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .btn-sm { padding: 5px 9px; font-size: 12px; border-radius: 6px; }
+    .btn-danger { background: rgba(229,9,20,0.18); border-color: rgba(229,9,20,0.4); color: #ff8a90; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="topbar">
+      <div class="brand">
+        <span class="live-pill offline" id="topLivePill"><span class="dot"></span> <span id="topLiveLabel">SINAY</span></span>
+        <span id="headerChannelName">NICAT TV</span>
+      </div>
+      <div class="stats">
+        <div class="badge">👁 <span id="activeViewers">1</span> aktiv</div>
+        <button class="btn" id="toggleStudioBtn" onclick="toggleStudio()">⚙️ İdarəetmə Paneli</button>
+      </div>
+    </div>
+
+    <div class="tv-stage">
+      <video id="tvVideo" autoplay muted playsinline></video>
+
+      <div class="empty-screen show" id="emptyScreen">
+        <div class="empty-code">SINAY: YAYIM YOXDUR</div>
+        <p class="empty-sub">Kanalda hazırda aktiv video yoxdur. Aşağıdan video əlavə et və ya qovluqdakı media faylları aktivləşdir.</p>
+      </div>
+
+      <div class="overlay-tl">
+        <span class="live-pill offline" id="stageLivePill"><span class="dot"></span> <span id="stageLiveLabel">SINAY</span></span>
+        <span class="badge" style="background:rgba(0,0,0,0.55)">👁 <span id="overlayViewers">1</span></span>
+      </div>
+
+      <div class="overlay-tr">
+        <img id="tvLogoImg" class="tv-logo-img" alt="Logo" />
+        <div id="tvLogoText" class="tv-logo-text">NICAT TV</div>
+        <div id="tvClock" class="tv-clock">00:00:00</div>
+      </div>
+
+      <div class="overlay-bottom">
+        <div>
+          <div class="now-title" id="nowTitle">SINAY: Yayım qoyulmayıb</div>
+          <div class="now-sub" id="nowMeta">24/7 Sinxron Yayım · /stream.m3u8</div>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-sm" id="muteBtn" onclick="toggleMute()">🔇 Səsi aç</button>
+          <button class="btn btn-sm" onclick="goFullscreen()">⛶ Tam ekran</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel open" id="studioPanel">
+      <div class="panel-head">
+        <div>
+          <h3>Kanal və /stream.m3u8 İdarəetmə Paneli</h3>
+          <p class="hint">Səhifəni bağlasan belə, <strong>epoch</strong> və <strong>channel.json</strong> sayəsində yayım vaxtla sinxron davam edir.</p>
+        </div>
+        <button class="btn btn-sm btn-danger" onclick="clearAllStream()">⏹ Yayımı Boşalt (Sınay)</button>
+      </div>
+
+      <div class="box">
+        <div class="box-top">
+          <div>
+            <h4>Daimi M3U8 Ünvanı</h4>
+            <p class="hint">Kök qovluqda <strong>stream.m3u8</strong> faylı var — <strong>https://nicatbxo.github.io/stream.m3u8</strong> ünvanından 404 vermədən açılır.</p>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn-sm btn-primary" onclick="copyPermanentUrl()">🔗 Linki Kopyala</button>
+            <button class="btn btn-sm" onclick="copyM3u8Text()">📋 M3U8 Kodunu Kopyala</button>
+            <button class="btn btn-sm" onclick="downloadM3u8File()">⬇ stream.m3u8 Yüklə</button>
+          </div>
+        </div>
+        <input type="text" id="permanentUrlInput" readonly />
+        <textarea id="m3u8Output" readonly></textarea>
+      </div>
+
+      <div class="grid-2">
+        <div class="field">
+          <label>Kanal adı</label>
+          <input type="text" id="inpChannelName" onchange="saveSettings()" />
+        </div>
+        <div class="field">
+          <label>Ekran loqo yazısı</label>
+          <input type="text" id="inpLogoText" onchange="saveSettings()" />
+        </div>
+        <div class="field">
+          <label>Loqo şəkli linki (PNG/JPG/SVG)</label>
+          <input type="text" id="inpLogoUrl" placeholder="https://nicatbxo.github.io/logo.png" onchange="saveSettings()" />
+        </div>
+        <div class="field">
+          <label>Saat görünüşü</label>
+          <select id="inpShowClock" onchange="saveSettings()">
+            <option value="yes">Görünsün</option>
+            <option value="no">Gizlənsin</option>
+          </select>
+        </div>
+      </div>
+
+      <hr style="border:none; border-top:1px solid var(--border);" />
+
+      <div>
+        <h4 style="margin-bottom:10px;">Yeni Video / Yayım Əlavə Et</h4>
+        <div class="grid-2">
+          <div class="field">
+            <label>Veriliş / Video adı</label>
+            <input type="text" id="vidTitle" placeholder="Məs: Canlı Yayım" />
+          </div>
+          <div class="field">
+            <label>Video linki və ya fayl adı (məs: video.mp4 və ya https://...mp4)</label>
+            <input type="text" id="vidUrl" placeholder="video.mp4 və ya https://.../video.mp4" />
+          </div>
+          <div class="field">
+            <label>Müddət (saniyə ilə — məs: 1 saat = 3600)</label>
+            <input type="number" id="vidDuration" value="60" min="5" />
+          </div>
+          <div class="field" style="justify-content:flex-end;">
+            <button class="btn btn-primary" onclick="addVideo()">➕ Əlavə Et və 24/7 Yayımı Başlat</button>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <h4 style="margin-bottom:10px;">Kanal Pleylisti (<span id="plCount">0</span> video)</h4>
+        <div class="playlist-list" id="playlistContainer"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const STORAGE_KEY = "nicatbxo_tv_channel_state_v1";
+
+    let state = {
+      channelName: "NICAT TV",
+      logoText: "NICAT TV",
+      logoUrl: "",
+      showClock: "yes",
+      epoch: Date.now(),
+      playlist: []
+    };
+
+    let hlsInstance = null;
+    let currentIndex = -1;
+
+    function getPermanentStreamUrl() {
+      const origin = window.location.origin && window.location.origin !== "null"
+        ? window.location.origin
+        : "https://nicatbxo.github.io";
+      const basePath = window.location.pathname.endsWith("/")
+        ? window.location.pathname
+        : window.location.pathname.replace(/[^/]*$/, "");
+      return `${origin}${basePath}stream.m3u8`;
+    }
+
+    function resolveMediaUrl(rawUrl) {
+      const u = String(rawUrl || "").trim();
+      if (!u) return "";
+      if (/^https?:\/\//i.test(u)) return u;
+      const basePath = window.location.pathname.endsWith("/")
+        ? window.location.pathname
+        : window.location.pathname.replace(/[^/]*$/, "");
+      return `${window.location.origin}${basePath}${u.replace(/^\.?\//, "")}`;
+    }
+
+    function buildM3u8Text() {
+      const list = state.playlist || [];
+      if (!list.length) {
+        return "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-KANAL-STATUS:SINAY - YAYIM YOXDUR\n";
+      }
+      const lines = ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-TARGETDURATION:10800"];
+      list.forEach((item, idx) => {
+        const dur = Math.max(5, Number(item.duration) || 60);
+        const title = String(item.title || `Video ${idx + 1}`).replace(/,/g, " ").replace(/\n/g, " ");
+        const fullUrl = resolveMediaUrl(item.url);
+        if (fullUrl) {
+          lines.push(`#EXTINF:${dur},${title}`);
+          lines.push(fullUrl);
+        }
+      });
+      if (lines.length === 3) {
+        return "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-KANAL-STATUS:SINAY - YAYIM YOXDUR\n";
+      }
+      return lines.join("\n") + "\n";
+    }
+
+    async function loadInitialState() {
+      try {
+        const resp = await fetch("./channel.json", { cache: "no-store" });
+        if (resp.ok) {
+          const jsonState = await resp.json();
+          if (jsonState && typeof jsonState === "object") {
+            state = { ...state, ...jsonState };
+          }
+        }
+      } catch (e) {}
+
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (parsed && typeof parsed === "object") {
+            state = { ...state, ...parsed };
+          }
+        }
+      } catch (e) {}
+
+      if (!state.epoch) state.epoch = Date.now();
+      applyUI();
+      syncPlayback(true);
+    }
+
+    function saveState() {
+      if (!state.epoch) state.epoch = Date.now();
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (e) {}
+      applyUI();
+      syncPlayback(true);
+    }
+
+    function updateLiveBadges(hasStream) {
+      const topPill = document.getElementById("topLivePill");
+      const topLabel = document.getElementById("topLiveLabel");
+      const stagePill = document.getElementById("stageLivePill");
+      const stageLabel = document.getElementById("stageLiveLabel");
+      if (hasStream) {
+        topPill.classList.remove("offline");
+        topLabel.textContent = "CANLI 24/7";
+        stagePill.classList.remove("offline");
+        stageLabel.textContent = "CANLI";
+      } else {
+        topPill.classList.add("offline");
+        topLabel.textContent = "SINAY";
+        stagePill.classList.add("offline");
+        stageLabel.textContent = "SINAY";
+      }
+    }
+
+    function applyUI() {
+      const hasStream = Array.isArray(state.playlist) && state.playlist.length > 0;
+      document.getElementById("permanentUrlInput").value = getPermanentStreamUrl();
+      document.getElementById("headerChannelName").textContent = state.channelName || "NICAT TV";
+      document.getElementById("inpChannelName").value = state.channelName || "";
+      document.getElementById("inpLogoText").value = state.logoText || "";
+      document.getElementById("inpLogoUrl").value = state.logoUrl || "";
+      document.getElementById("inpShowClock").value = state.showClock || "yes";
+      document.getElementById("m3u8Output").value = buildM3u8Text();
+
+      const logoImg = document.getElementById("tvLogoImg");
+      const logoTxt = document.getElementById("tvLogoText");
+      if (state.logoUrl) {
+        logoImg.src = resolveMediaUrl(state.logoUrl);
+        logoImg.style.display = "block";
+        logoTxt.style.display = "none";
+      } else {
+        logoImg.style.display = "none";
+        logoTxt.style.display = "block";
+        logoTxt.textContent = state.logoText || state.channelName || "NICAT TV";
+      }
+
+      document.getElementById("tvClock").style.display = state.showClock === "no" ? "none" : "block";
+      updateLiveBadges(hasStream);
+      renderPlaylist();
+    }
+
+    function saveSettings() {
+      state.channelName = document.getElementById("inpChannelName").value.trim() || "NICAT TV";
+      state.logoText = document.getElementById("inpLogoText").value.trim();
+      state.logoUrl = document.getElementById("inpLogoUrl").value.trim();
+      state.showClock = document.getElementById("inpShowClock").value;
+      saveState();
+    }
+
+    function addVideo() {
+      const title = document.getElementById("vidTitle").value.trim() || "Yeni Video";
+      const url = document.getElementById("vidUrl").value.trim();
+      const duration = Math.max(5, parseInt(document.getElementById("vidDuration").value, 10) || 60);
+      if (!url) {
+        alert("Video linkini və ya fayl adını yaz.");
+        return;
+      }
+      if (!Array.isArray(state.playlist) || state.playlist.length === 0) {
+        state.epoch = Date.now();
+      }
+      state.playlist = state.playlist || [];
+      state.playlist.push({ id: "v_" + Date.now(), title, url, duration });
+      document.getElementById("vidTitle").value = "";
+      document.getElementById("vidUrl").value = "";
+      currentIndex = -1;
+      saveState();
+    }
+
+    function removeVideo(idx) {
+      state.playlist.splice(idx, 1);
+      if (state.playlist.length === 0) {
+        state.epoch = Date.now();
+      }
+      currentIndex = -1;
+      saveState();
+    }
+
+    function clearAllStream() {
+      state.playlist = [];
+      state.epoch = Date.now();
+      currentIndex = -1;
+      saveState();
+      stopVideo();
+    }
+
+    function stopVideo() {
+      const video = document.getElementById("tvVideo");
+      if (hlsInstance) {
+        hlsInstance.destroy();
+        hlsInstance = null;
+      }
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+      document.getElementById("emptyScreen").classList.add("show");
+      document.getElementById("nowTitle").textContent = "SINAY: Yayım qoyulmayıb";
+      document.getElementById("nowMeta").textContent = "24/7 Sinxron Yayım · /stream.m3u8";
+    }
+
+    function playNow(idx) {
+      const item = state.playlist[idx];
+      if (!item) return;
+      currentIndex = idx;
+      renderPlaylist();
+      startMedia(item, 0);
+    }
+
+    function renderPlaylist() {
+      const container = document.getElementById("playlistContainer");
+      const list = state.playlist || [];
+      document.getElementById("plCount").textContent = list.length;
+      if (!list.length) {
+        container.innerHTML = `<p class="hint">Pleylist boşdur — hazırda rejim: <strong>SINAY</strong>.</p>`;
+        return;
+      }
+      container.innerHTML = list.map((v, i) => `
+        <div class="pl-item ${i === currentIndex ? "active" : ""}">
+          <div>
+            <strong>${i + 1}. ${escapeHtml(v.title)}</strong>
+            <div class="hint">${v.duration} san · ${escapeHtml(resolveMediaUrl(v.url))}</div>
+          </div>
+          <div class="pl-actions">
+            <button class="btn btn-sm" onclick="playNow(${i})">▶ İndi aç</button>
+            <button class="btn btn-sm btn-danger" onclick="removeVideo(${i})">🗑 Sil</button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    function syncPlayback(forceReload = false) {
+      const list = state.playlist || [];
+      if (!list.length) {
+        stopVideo();
+        return;
+      }
+      document.getElementById("emptyScreen").classList.remove("show");
+      const totalCycle = list.reduce((acc, item) => acc + (Number(item.duration) || 60), 0);
+      const epoch = Number(state.epoch) || Date.now();
+      const elapsedSec = Math.floor((Date.now() - epoch) / 1000);
+      const pos = ((elapsedSec % totalCycle) + totalCycle) % totalCycle;
+
+      let acc = 0;
+      for (let i = 0; i < list.length; i++) {
+        const dur = Number(list[i].duration) || 60;
+        if (pos < acc + dur) {
+          const offset = pos - acc;
+          if (forceReload || currentIndex !== i) {
+            currentIndex = i;
+            renderPlaylist();
+            startMedia(list[i], offset);
+          }
+          break;
+        }
+        acc += dur;
+      }
+    }
+
+    function startMedia(item, offsetSec) {
+      const video = document.getElementById("tvVideo");
+      const resolvedUrl = resolveMediaUrl(item.url);
+      document.getElementById("emptyScreen").classList.remove("show");
+      document.getElementById("nowTitle").textContent = item.title;
+      document.getElementById("nowMeta").textContent = `Müddət: ${item.duration} san · 24/7 sinxron axın`;
+
+      if (hlsInstance) {
+        hlsInstance.destroy();
+        hlsInstance = null;
+      }
+
+      const isHls = resolvedUrl.toLowerCase().includes(".m3u8");
+      if (isHls && window.Hls && Hls.isSupported()) {
+        hlsInstance = new Hls();
+        hlsInstance.loadSource(resolvedUrl);
+        hlsInstance.attachMedia(video);
+        hlsInstance.on(Hls.Events.MANIFEST_PARSED, () => {
+          if (offsetSec > 0) video.currentTime = offsetSec;
+          video.play().catch(() => {});
+        });
+      } else {
+        video.src = resolvedUrl;
+        video.onloadedmetadata = () => {
+          if (offsetSec > 0 && isFinite(video.duration) && offsetSec < video.duration) {
+            video.currentTime = offsetSec;
+          }
+          video.play().catch(() => {});
+        };
+      }
+    }
+
+    document.getElementById("tvVideo").addEventListener("ended", () => {
+      currentIndex = -1;
+      syncPlayback(true);
+    });
+
+    function copyPermanentUrl() {
+      const val = getPermanentStreamUrl();
+      navigator.clipboard?.writeText(val);
+      alert("Link kopyalandı: " + val);
+    }
+
+    function copyM3u8Text() {
+      const val = document.getElementById("m3u8Output").value;
+      navigator.clipboard?.writeText(val);
+      alert("M3U8 məzmunu kopyalandı.");
+    }
+
+    function downloadM3u8File() {
+      const blob = new Blob([buildM3u8Text()], { type: "application/vnd.apple.mpegurl;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "stream.m3u8";
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
+
+    function toggleMute() {
+      const v = document.getElementById("tvVideo");
+      v.muted = !v.muted;
+      document.getElementById("muteBtn").textContent = v.muted ? "🔇 Səsi aç" : "🔊 Səs açıq";
+    }
+
+    function goFullscreen() {
+      const el = document.querySelector(".tv-stage");
+      if (el.requestFullscreen) el.requestFullscreen();
+      else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+    }
+
+    function toggleStudio() {
+      document.getElementById("studioPanel").classList.toggle("open");
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, m => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]));
+    }
+
+    function tickClock() {
+      const now = new Date();
+      document.getElementById("tvClock").textContent = now.toLocaleTimeString("az-AZ", {
+        hour: "2-digit", minute: "2-digit", second: "2-digit"
+      });
+    }
+    setInterval(tickClock, 1000);
+    tickClock();
+
+    const tabId = "tab_" + Math.random().toString(36).slice(2, 9);
+    const bc = ("BroadcastChannel" in window) ? new BroadcastChannel("nicatbxo_tv_presence") : null;
+    const peers = new Map([[tabId, Date.now()]]);
+
+    function updateViewerBadge() {
+      const now = Date.now();
+      for (const [id, ts] of peers.entries()) {
+        if (now - ts > 6000 && id !== tabId) peers.delete(id);
+      }
+      const count = Math.max(1, peers.size);
+      document.getElementById("activeViewers").textContent = count;
+      document.getElementById("overlayViewers").textContent = count;
+    }
+
+    if (bc) {
+      bc.onmessage = (ev) => {
+        if (ev.data && ev.data.id) {
+          peers.set(ev.data.id, Date.now());
+          updateViewerBadge();
+        }
+      };
+      setInterval(() => {
+        peers.set(tabId, Date.now());
+        bc.postMessage({ id: tabId });
+        updateViewerBadge();
+      }, 2000);
+    }
+    updateViewerBadge();
+
+    loadInitialState();
+    setInterval(() => syncPlayback(false), 1500);
+  </script>
+</body>
+</html>
